@@ -1,0 +1,140 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum UserRole {
+  USER
+  ADMIN
+}
+
+enum AccountStatus {
+  ACTIVE
+  FROZEN
+  BANNED
+}
+
+enum OtpType {
+  EMAIL_VERIFICATION
+  PASSWORD_RESET
+}
+
+enum ReportReason {
+  HARASSMENT
+  SPAM
+  HATE_SPEECH
+  INAPPROPRIATE
+  OTHER
+}
+
+enum ReportStatus {
+  PENDING
+  REVIEWED
+  DISMISSED
+  ACTION_TAKEN
+}
+
+model User {
+  id              String        @id @default(uuid()) @db.Uuid
+  username        String        @unique @db.VarChar(30)
+  email           String        @unique @db.VarChar(255)
+  passwordHash    String        @map("password_hash")
+  fullName        String        @map("full_name") @db.VarChar(100)
+  bio             String?       @db.VarChar(300)
+  avatarUrl       String?       @map("avatar_url")
+  role            UserRole      @default(USER)
+  status          AccountStatus @default(ACTIVE)
+  isEmailVerified Boolean       @default(false) @map("is_email_verified")
+  allowMessages   Boolean       @default(true) @map("allow_messages")
+  tokenVersion    Int           @default(0) @map("token_version")
+  createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  otpCodes         OtpCode[]
+  messages         Message[]       @relation("ReceivedMessages")
+  blockedSenders   BlockedSender[]
+  submittedReports AbuseReport[]   @relation("SubmittedReports")
+  reviewedReports  AbuseReport[]   @relation("ReviewedReports")
+
+  @@map("users")
+}
+
+model OtpCode {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  codeHash  String    @map("code_hash")
+  type      OtpType
+  attempts  Int       @default(0)
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(6)
+  usedAt    DateTime? @map("used_at") @db.Timestamptz(6)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, type])
+  @@map("otp_codes")
+}
+
+model Message {
+  id           String    @id @default(uuid()) @db.Uuid
+  recipientId  String    @map("recipient_id") @db.Uuid
+  content      String    @db.VarChar(2000)
+  senderHash   String    @map("sender_hash") @db.VarChar(64)
+  isRead       Boolean   @default(false) @map("is_read")
+  isFavorite   Boolean   @default(false) @map("is_favorite")
+  replyContent String?   @map("reply_content") @db.VarChar(2000)
+  repliedAt    DateTime? @map("replied_at") @db.Timestamptz(6)
+  isPublic     Boolean   @default(false) @map("is_public")
+  deletedAt    DateTime? @map("deleted_at") @db.Timestamptz(6)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  recipient      User            @relation("ReceivedMessages", fields: [recipientId], references: [id], onDelete: Cascade)
+  abuseReports   AbuseReport[]
+  blockedOrigins BlockedSender[]
+
+  @@index([recipientId, deletedAt, createdAt(sort: Desc)])
+  @@index([recipientId, isPublic, deletedAt, repliedAt(sort: Desc)])
+  @@index([recipientId, isFavorite, deletedAt])
+  @@map("messages")
+}
+
+model BlockedSender {
+  id              String   @id @default(uuid()) @db.Uuid
+  userId          String   @map("user_id") @db.Uuid
+  senderHash      String   @map("sender_hash") @db.VarChar(64)
+  sourceMessageId String?  @map("source_message_id") @db.Uuid
+  reason          String?  @db.VarChar(255)
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sourceMessage Message? @relation(fields: [sourceMessageId], references: [id], onDelete: SetNull)
+
+  @@unique([userId, senderHash])
+  @@index([userId, createdAt(sort: Desc)])
+  @@map("blocked_senders")
+}
+
+model AbuseReport {
+  id           String       @id @default(uuid()) @db.Uuid
+  messageId    String       @map("message_id") @db.Uuid
+  reporterId   String       @map("reporter_id") @db.Uuid
+  reason       ReportReason
+  details      String?      @db.VarChar(500)
+  status       ReportStatus @default(PENDING)
+  reviewedById String?      @map("reviewed_by_id") @db.Uuid
+  reviewedAt   DateTime?    @map("reviewed_at") @db.Timestamptz(6)
+  createdAt    DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  message    Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  reporter   User    @relation("SubmittedReports", fields: [reporterId], references: [id], onDelete: Cascade)
+  reviewedBy User?   @relation("ReviewedReports", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@unique([messageId, reporterId])
+  @@index([status, createdAt(sort: Desc)])
+  @@map("abuse_reports")
+}
